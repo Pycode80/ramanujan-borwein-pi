@@ -1,0 +1,388 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black
+}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\Q}{\mathbb{Q}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\C}{\mathbb{C}}
+\newcommand{\F}{\mathbb{F}}
+\newcommand{\OK}{\mathcal{O}_K}
+\newcommand{\Cl}{\operatorname{Cl}}
+\newcommand{\End}{\operatorname{End}}
+\newcommand{\HdR}{H^1_{\mathrm{dR}}}
+
+\title{Non-Circular Algebraic Construction and Fast Reciprocal Evaluation of High-Convergence Ramanujan--Borwein Series for $1/\pi$}
+\author{Illi\`es Aknazzay}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Specializations of the modular identity of Borwein and Borwein (1993) to fundamental imaginary quadratic discriminants $-D$ produce hypergeometric series for $1/\pi$ gaining asymptotically $\frac{\pi\sqrt{D}}{\ln 10} - \log_{10}(1728)$ decimal digits per term. Whereas the Chudnovsky series ($D = 163$, $h(-D) = 1$) yields $14.18$ digits per term with rational integer parameters, discriminants with $h(-D) > 1$ require algebraic constants in the Hilbert class field $H_K$ whose analytic evaluation via Eisenstein series is circular with respect to $\pi$.
+
+We present a fully non-circular algebraic algorithm that recovers both the Weber class polynomial $H_{-D}^{\gamma_2}(X) \in \Z[X]$ and an integral companion polynomial $U_{-D}(X) \in \Z[X]$ encoding the quasi-modular constant $s_2(\tau) = \frac{E_4(\tau)}{E_6(\tau)}E_2^*(\tau)$. Our method extracts $s_2(E) \bmod p$ directly from closed cycles of normalized rational $\ell$-torsion V\'elu isogenies via their action on finite-field de Rham cohomology $\HdR(E/\F_p)$, eliminating both modular polynomials $\Phi_D$ and division polynomials $\psi_\ell$. We prove that $2D(1728 - j_k)(1 - s_2(j_k))$ is an algebraic integer in $\mathcal{O}_{H_K}$ for every fundamental discriminant $-D < -3$ with $D \equiv 3 \pmod 4$, so that $U_{-D}(X) \in \Z[X]$ is reconstructed via the Chinese Remainder Theorem (CRT) without rational reconstruction. Using a multi-generator cyclic pool, quadratic-twist invariance, and a hybrid CUDA/OpenMP implementation, we construct and unconditionally certify the degree-$1978$ polynomials for $D = 1\,062\,350\,083$ in $185.5\text{ s}$ on a single NVIDIA A100 GPU via explicit analytic CRT height bounds tight to within $0.42\%$, and introduce a reciprocal truncation in $y = \gamma_2^{-1}$ that evaluates the resulting series to $1\,022\,733$ exact decimal digits in $23$ terms ($+44\,466.85$ digits/term) in $2.33\text{ s}$. Finally, we compare our method against uncached MPFR and Chudnovsky binary splitting and analyze the asymptotic barrier separating $h(-D) > 1$ from $h(-D) = 1$.
+\end{abstract}
+
+% =============================================================================
+\section{Introduction}
+% =============================================================================
+
+Since Ramanujan's 1914 paper~\cite{Ramanujan1914}, hypergeometric series of the form
+\begin{equation}\label{eq:borwein-series}
+  \frac{1}{\pi} = \sum_{n=0}^{\infty} \frac{A + nB}{\sqrt{-J}}
+  \frac{\left(\frac{1}{6}\right)_n \left(\frac{1}{2}\right)_n \left(\frac{5}{6}\right)_n}{(n!)^3}
+  \left(\frac{1728}{J}\right)^n
+\end{equation}
+have stood at the crossroads of complex multiplication, modular forms, and high-precision computation of $\pi$. Borwein and Borwein~\cite{Borwein1993} proved that for every real parameter $t > 0$, setting $\tau = \frac{1 + i\sqrt{t}}{2}$, $q = e^{2\pi i\tau} = -e^{-\pi\sqrt{t}}$, and defining the Eisenstein series $E_2, E_4, E_6$ together with the modular invariant $J = j(\tau) = 1728 E_4(\tau)^3 / (E_4(\tau)^3 - E_6(\tau)^2)$ and
+\begin{equation}\label{eq:analytic-constants}
+  B = \sqrt{t(1728 - J)}, \qquad
+  A = \frac{B}{6}\bigl(1 - s_2(\tau)\bigr), \qquad
+  s_2(\tau) := \frac{E_4(\tau)}{E_6(\tau)} E_2^*(\tau),
+\end{equation}
+where $E_2^*(\tau) = E_2(\tau) - \frac{3}{\pi\operatorname{Im}\tau} = E_2(\tau) - \frac{6}{\pi\sqrt{t}}$, yields the exact identity~\eqref{eq:borwein-series}. Because $J = q^{-1} + 744 + O(q) \sim -e^{\pi\sqrt{t}}$, the ratio of consecutive terms approaches $1728/J$, so each additional term contributes asymptotically
+\begin{equation}\label{eq:digits-per-term}
+  p(t) = \frac{\pi\sqrt{t}}{\ln 10} - \log_{10}(1728)
+\end{equation}
+decimal digits of $\pi$.
+
+When $t = D$ is a fundamental discriminant with $D \equiv 3 \pmod 4$ and $D > 3$, complex multiplication and Shimura's theorem on nearly holomorphic modular forms imply that $J$, $s_2(\tau)$, $A$, and $B$ all belong to the real subfield $\Q(J)$ of the Hilbert class field $H_K$ of $K = \Q(\sqrt{-D})$, of degree $h(-D) = |\Cl(\OK)|$. At the largest Heegner discriminant $D = 163$ ($h(-163) = 1$), the constants $J = -640320^3$, $A = 163096908$, and $B = 6541681608$ are rational integers, yielding the Chudnovsky series~\cite{Chudnovsky1988} ($14.18$ digits/term), which enables integer binary splitting in $O(M(N)\log N)$ bit operations.
+
+For $h(-D) > 1$, evaluating~\eqref{eq:analytic-constants} via $q = -e^{-\pi\sqrt{D}}$ is circular: it injects $\pi$ at the target precision before summing~\eqref{eq:borwein-series}. While CRT algorithms for Hilbert and Weber class polynomials $H_{-D}(X)$ are highly mature~\cite{BBEL2008,Sutherland2011}, computing the quasi-modular companion constant $s_2(\tau)$ non-circularly at large class number ($h \sim 10^3$)---and evaluating the resulting high-degree algebraic series efficiently---requires additional algebraic and algorithmic machinery.
+
+\paragraph{Contributions.}
+This paper makes four contributions:
+\begin{enumerate}
+  \item \emph{Finite-field de Rham extraction of $s_2(\tau)$ (Proposition~\ref{prop:hdr-cycle}).} We derive a closed algebraic formula expressing $s_2(E) \bmod p$ along an entire cycle of normalized V\'elu isogenies on ordinary CM curves over $\F_p$, avoiding both modular polynomials $\Phi_D$ and division polynomials $\psi_\ell$.
+  \item \emph{Proved integrality of the companion polynomial $U_{-D}(X)$ (Theorem~\ref{thm:U-integral}).} Replacing $s_2(j_k)$ by $u_k = 6D(1728 - j_k)(1 - s_2(j_k)) = 36 A_k B_k$, we prove that $2D(1728 - j_k)(1 - s_2(j_k)) \in \mathcal{O}_{H_K}$ at every finite place, hence $U_{-D}(X) \in 3\Z[X]$. This removes rational reconstruction and denominator blow-up from CRT.
+  \item \emph{Explicit large-scale construction and tight analytic CRT bounds (Sections~\ref{sec:crt}--\ref{sec:bounds}).} Motivated by the recent preprint of Kimura~\cite{Kimura2026} identifying $D = 1\,062\,350\,083$ as a candidate maximal discriminant with $h(-D) \le 2000$ (we independently verify $h(-D) = 1978$ by exhaustive enumeration of reduced binary quadratic forms, so all our theorems and computations are independent of~\cite{Kimura2026}), we recover and unconditionally certify $(H_{-D}^{\gamma_2}, U_{-D}) \in \Z[X]^2$ of degree $1978$ in $185.5\text{ s}$ on a single NVIDIA A100 GPU. We prove explicit analytic coefficient bounds $\log_2(2B_H) = 84\,326$ bits and $\log_2(2B_U) = 182\,828$ bits---tight to within $0.42\%$ and $0.19\%$, respectively---which our $6064$-prime CRT modulus exceeds by $285$ bits.
+  \item \emph{Reciprocal truncation and benchmarked complexity analysis (Sections~\ref{sec:eval}--\ref{sec:results}).} Exploiting the spectral gap of $14\,543.68$ decimal digits between the principal root $r_0 = \gamma_2(\tau)$ and its conjugates, we reformulate~\eqref{eq:borwein-series} in $y = r_0^{-1}$ so that degree-$1978$ polynomial evaluations truncate to $M(N) \ll h$ terms. This achieves a $203\times$ speedup over full-degree Horner evaluation at $266\,797$ digits, matches uncached native C MPFR at $88\,929$ digits ($36.51\text{ ms}$ vs.\ $36.38\text{ ms}$), and computes $1\,022\,733$ exact decimal digits in $23$ terms ($2.33\text{ s}$). We also quantify precisely why $h(-D) > 1$ remains asymptotically slower than Chudnovsky's integer binary splitting as $N \to \infty$.
+\end{enumerate}
+
+% =============================================================================
+\section{Algebraic Extraction and Integrality of the Constants}\label{sec:algebra}
+% =============================================================================
+
+Let $-D < -3$ be a fundamental imaginary quadratic discriminant with $D \equiv 3 \pmod 4$, $K = \Q(\sqrt{-D})$, $\tau = \frac{1 + i\sqrt{D}}{2}$, and $\OK = \Z[\tau]$. For each ideal class $[\mathfrak{a}] \in \Cl(\OK)$ represented by a primitive reduced binary quadratic form $[a_{\mathfrak{a}}, b_{\mathfrak{a}}, c_{\mathfrak{a}}]$ of discriminant $-D$ (so $b_{\mathfrak{a}}^2 - 4 a_{\mathfrak{a}} c_{\mathfrak{a}} = -D$, $|b_{\mathfrak{a}}| \le a_{\mathfrak{a}} \le c_{\mathfrak{a}}$), let $\tau_{\mathfrak{a}} = \frac{-b_{\mathfrak{a}} + i\sqrt{D}}{2a_{\mathfrak{a}}}$ and $j_{\mathfrak{a}} = j(\tau_{\mathfrak{a}}) \in \mathcal{O}_{H_K}$. When $3 \nmid D$, Weber's cube-root invariant $\gamma_2(\tau) = j(\tau)^{1/3}$ satisfies $\Q(\gamma_2(\tau)) = \Q(j(\tau))$ and has minimal polynomial $H_{-D}^{\gamma_2}(X) = \prod_{k=1}^h (X - r_k) \in \Z[X]$ with $r_k^3 = j_k$~\cite{Schertz2010}, reducing coefficient bit-lengths by a factor of $3$.
+
+\subsection{Reciprocal normalization in \texorpdfstring{$y = \gamma_2^{-1}$}{y = gamma2\^{}(-1)}}
+
+Writing $y = r_0^{-1} = \gamma_2(\tau)^{-1} < 0$ (where $r_0$ is the unique real negative root of largest modulus of $H_{-D}^{\gamma_2}$), we have $J^{-1} = y^3$ and $-J = -y^{-3} > 0$. Dividing~\eqref{eq:borwein-series} through by $\sqrt{-J}$ eliminates one multiprecision square root and all divisions by $J$:
+\begin{equation}\label{eq:reciprocal-series}
+  \widetilde{B} := \frac{B}{\sqrt{-J}} = \sqrt{D(1 - 1728 y^3)}, \qquad
+  \widetilde{A} := \frac{A}{\sqrt{-J}} = \frac{-y^3\,u}{36\,\widetilde{B}}, \qquad
+  \frac{1}{\pi} = \sum_{n=0}^{\infty} (\widetilde{A} + n\widetilde{B})\,c_n,
+\end{equation}
+where $u := 36 A B = 6D(1728 - J)\bigl(1 - s_2(\tau)\bigr)$, $c_0 = 1$, and
+\[
+  c_n = c_{n-1} \cdot \frac{8(6n-5)(6n-3)(6n-1)}{n^3}\,y^3 \qquad (n \ge 1).
+\]
+Notice that $\frac{(1/6)_n(1/2)_n(5/6)_n}{(n!)^3} 1728^n = \frac{(6n)!}{(3n)!(n!)^3}$ yields this exact integer recurrence.
+
+\subsection{Cyclic de Rham formula for \texorpdfstring{$s_2(E)$}{s2(E)}}
+
+Let $E : y^2 = x^3 + a x + b$ be a short Weierstrass elliptic curve over a field $L$ of characteristic $0$ or $p > 3$ with $j(E) \notin \{0, 1728\}$ (so $ab \neq 0$). Under the change of variables $Y = 2y$, $X = x$, the model takes the standard Weierstrass form $Y^2 = 4X^3 - g_2 X - g_3$ with $g_2 = -4a$, $g_3 = -4b$, and canonical basis $\omega = \frac{dX}{Y} = \frac{dx}{2y}$, $\eta = \frac{X\,dX}{Y} = \frac{x\,dx}{2y}$ of $\HdR(E/L)$.
+
+\begin{proposition}[Cyclic isogeny formula for $s_2$]\label{prop:hdr-cycle}
+Let $E_0 \xrightarrow{\varphi_0} E_1 \xrightarrow{\varphi_1} \cdots \xrightarrow{\varphi_{r-1}} E_r \xrightarrow{\iota} E_0$ be a closed cycle of $r$ normalized V\'elu isogenies~\cite{Velu1971} of odd prime degree $\ell$ induced by a split prime ideal $\mathfrak{l} \subset \OK$ of order $r$ in $\Cl(\OK)$ with $\mathfrak{l}^r = (\alpha)$ ($\alpha \in \OK \setminus \Z$), followed by the return isomorphism $\iota : (a_r, b_r) \xrightarrow{\sim} (a_0, b_0)$. Let $s_{\mathrm{step}, k} = \sum_{P \in \ker\varphi_k \setminus \{O\}} x(P)$. Then
+\begin{equation}\label{eq:alpha-sq}
+  \alpha^2 = \frac{a_0 b_r}{b_0 a_r}, \qquad \alpha^2 \neq \ell^r,
+\end{equation}
+and for every curve $E_k$ ($0 \le k < r$) in the cycle,
+\begin{equation}\label{eq:s2-cycle}
+  s_2(E_k) = \frac{2 a_k}{3 b_k (\alpha^2 - \ell^r)}\, S_k,
+\end{equation}
+where $S_0 = \sum_{j=0}^{r-1} \ell^{r-1-j} s_{\mathrm{step}, j}$ and $S_{k+1} = \ell S_k + (\alpha^2 - \ell^r)\, s_{\mathrm{step}, k}$.
+\end{proposition}
+
+\begin{proof}
+We first work in characteristic $0$ (then reduce modulo any prime $\mathfrak{p}$ of good reduction with $p \nmid 6\ell(\alpha^2 - \ell^r)$ by functoriality of $\HdR$ and V\'elu's formulas). Uniformize $E_0(\C) \cong \C / \lambda(\Z + \Z\tau_{\mathfrak{a}})$ so that $g_2 = \frac{4\pi^4}{3\lambda^4}E_4(\tau_{\mathfrak{a}})$ and $g_3 = \frac{8\pi^6}{27\lambda^6}E_6(\tau_{\mathfrak{a}})$; hence
+\begin{equation}\label{eq:ab-ratio}
+  \frac{a_0}{b_0} = \frac{g_2}{g_3} = \frac{9\lambda^2}{2\pi^2} \frac{E_4(\tau_{\mathfrak{a}})}{E_6(\tau_{\mathfrak{a}})}.
+\end{equation}
+Since $\alpha \in \OK$ preserves the ideal $\mathfrak{a} = a_{\mathfrak{a}}(\Z + \Z\tau_{\mathfrak{a}})$, we may write $\alpha = m + n\tau_{\mathfrak{a}}$ with $m, n \in \Z$, where taking imaginary parts yields $n = \frac{a_{\mathfrak{a}}(\alpha - \bar{\alpha})}{i\sqrt{D}}$. On the period basis $(\gamma_1, \gamma_2)$, we have $\int_{\gamma_1}\omega_0 = \lambda$, $\int_{\gamma_1}\eta_0 = -\eta_1 = -\frac{\pi^2}{3\lambda}E_2(\tau_{\mathfrak{a}})$, and $\int_{\gamma_2}\eta_0 = -\eta_2 = -\tau_{\mathfrak{a}}\eta_1 + \frac{2\pi i}{\lambda}$ by Legendre's relation. Because $[\alpha]^*$ is upper-triangular on $\HdR(E_0)$ with diagonal eigenvalues $(\alpha, \bar{\alpha})$, writing $[\alpha]^*\eta_0 \equiv \bar{\alpha}\eta_0 + c_\alpha \omega_0$ and integrating over $\gamma_1$ gives
+\[
+  c_\alpha \lambda
+  = -(\alpha - \bar{\alpha})\eta_1 + n\frac{2\pi i}{\lambda}
+  = -(\alpha - \bar{\alpha})\frac{\pi^2}{3\lambda}
+    \left(E_2(\tau_{\mathfrak{a}}) - \frac{6 a_{\mathfrak{a}}}{\pi\sqrt{D}}\right)
+  = -(\alpha - \bar{\alpha})\frac{\pi^2}{3\lambda} E_2^*(\tau_{\mathfrak{a}}).
+\]
+Substituting $\pi^2/\lambda^2$ from~\eqref{eq:ab-ratio} eliminates $\pi$ and $\lambda$ completely:
+\begin{equation}\label{eq:c-alpha-periods}
+  c_\alpha = -\frac{3 b_0 (\alpha - \bar{\alpha})}{2 a_0}\, s_2(E_0).
+\end{equation}
+
+On the other hand, each normalized V\'elu isogeny $\varphi_k : E_k \to E_{k+1}$ satisfies $\varphi_k^*\omega_{k+1} = \omega_k$ and, by Liouville's theorem applied to $\wp_{k+1}(z) = \wp_k(z) + \sum_{P \in \ker\varphi_k \setminus \{O\}}\bigl(\wp_k(z - z_P) - x(P)\bigr)$ (since translations act trivially on $\HdR$),
+\[
+  \varphi_k^*\eta_{k+1} \equiv \ell\,\eta_k - s_{\mathrm{step}, k}\,\omega_k.
+\]
+The return isomorphism $\iota : (x_r, y_r) \mapsto (\alpha^{-2} x_r, \alpha^{-3} y_r)$ relates the curve coefficients by $a_r = \alpha^4 a_0$ and $b_r = \alpha^6 b_0$. This yields~\eqref{eq:alpha-sq}, with $\alpha^2 \neq \ell^r = \alpha\bar{\alpha}$ because $\alpha \notin \Z$, and gives the pullback action $\iota^*\omega_0 = \alpha\omega_r$, $\iota^*\eta_0 = \alpha^{-1}\eta_r$. Composing $[\alpha]^* = \varphi_0^* \circ \cdots \circ \varphi_{r-1}^* \circ \iota^*$ yields
+\[
+  [\alpha]^*\eta_0 \equiv \frac{\ell^r}{\alpha}\eta_0 - \frac{1}{\alpha}\left(\sum_{j=0}^{r-1}\ell^{r-1-j} s_{\mathrm{step}, j}\right)\omega_0
+  = \bar{\alpha}\eta_0 - \frac{S_0}{\alpha}\omega_0,
+\]
+so $c_\alpha = -S_0/\alpha$. Equating with~\eqref{eq:c-alpha-periods} and noting $\alpha(\alpha - \bar{\alpha}) = \alpha^2 - \ell^r$ gives~\eqref{eq:s2-cycle} for $k = 0$. Shifting the base curve from $E_0$ to $E_1$ replaces the leading term $\ell^{r-1}s_{\mathrm{step},0}$ by the wrapped-around step from $E_r$, whose kernel abscissae are scaled by $\iota^{-1}$ to $\alpha^2 x(P)$, giving $S_1 = \ell S_0 - \ell^r s_{\mathrm{step},0} + \alpha^2 s_{\mathrm{step},0} = \ell S_0 + (\alpha^2 - \ell^r)s_{\mathrm{step},0}$; induction gives~\eqref{eq:s2-cycle} for all $0 \le k < r$.
+\end{proof}
+
+\begin{remark}[Quadratic-twist invariance]\label{rem:twist}
+Under a quadratic twist $(a_k, b_k) \mapsto (d^2 a_k, d^3 b_k)$ ($d \in \F_p^\times$), kernel abscissae scale as $x(P) \mapsto d\,x(P)$, so $s_{\mathrm{step}, k} \mapsto d\,s_{\mathrm{step}, k}$, $S_k \mapsto d\,S_k$, $\alpha^2$ is unchanged, and the ratio $\frac{a_k}{b_k} S_k \mapsto \frac{d^2 a_k}{d^3 b_k}(d S_k) = \frac{a_k}{b_k} S_k$ is strictly invariant. Thus $s_2(E_k) \bmod p$ can be computed equivalently on $E_k$ or its quadratic twist.
+\end{remark}
+
+\subsection{Integrality of the companion polynomial \texorpdfstring{$U_{-D}(X)$}{U\_(-D)(X)}}
+
+Direct Lagrange interpolation of $s_2(j_k)$ via $\sum_k s_2(j_k) H_{-D}^{\gamma_2}(X)/(X - r_k)$ introduces huge rational denominators divisible by primes dividing $\prod_k (1728 - j_k)$. Instead, we define
+\begin{equation}\label{eq:U-poly}
+  u_k := 6D(1728 - j_k)\bigl(1 - s_2(j_k)\bigr) = 36 A_k B_k, \qquad
+  U_{-D}(X) := \sum_{k=1}^{h} u_k \frac{H_{-D}^{\gamma_2}(X)}{X - r_k}.
+\end{equation}
+Evaluated at $X = r_0$, this yields $u = U_{-D}(r_0) / (H_{-D}^{\gamma_2})'(r_0)$ without any inversion of $(1728 - J)$.
+
+\begin{theorem}[Integrality of $U_{-D}(X)$]\label{thm:U-integral}
+Let $-D < -3$ be a fundamental discriminant with $D \equiv 3 \pmod 4$. For every ideal class $[\mathfrak{a}] \in \Cl(\OK)$ with $j$-invariant $j_k = j(\tau_{\mathfrak{a}})$, the value $2D(1728 - j_k)\bigl(1 - s_2(j_k)\bigr)$ is an algebraic integer in $\mathcal{O}_{H_K}$. Consequently, $u_k \in 3\mathcal{O}_{H_K}$ and $U_{-D}(X) \in 3\Z[X] \subset \Z[X]$ whenever $3 \nmid D$ (and the same holds for the Hilbert class polynomial $H_{-D}(X)$ without the restriction $3 \nmid D$).
+\end{theorem}
+
+\begin{proof}
+Using $1728 - j(\tau) = -E_6(\tau)^2/\Delta(\tau)$ and $1 - s_2(\tau) = \bigl(E_6(\tau) - E_4(\tau)E_2^*(\tau)\bigr)/E_6(\tau)$, the factor $E_6(\tau)$ cancels identically:
+\begin{equation}\label{eq:u-mod}
+  (1728 - j(\tau_{\mathfrak{a}}))\bigl(1 - s_2(\tau_{\mathfrak{a}})\bigr)
+  = \frac{E_6(\tau_{\mathfrak{a}})\bigl(E_4(\tau_{\mathfrak{a}})E_2^*(\tau_{\mathfrak{a}}) - E_6(\tau_{\mathfrak{a}})\bigr)}{\Delta(\tau_{\mathfrak{a}})}.
+\end{equation}
+Fix any finite place $\mathfrak{p}$ of $H_K$ lying over a rational prime $p$. Because $j_k \in \mathcal{O}_{H_K}$ is an algebraic integer, the CM elliptic curve $E_k / H_K$ has potentially good reduction at $\mathfrak{p}$~\cite[Ch.~VII]{Silverman2009}; hence there exists a finite extension $L / H_{K,\mathfrak{p}}$ over whose valuation ring $\mathcal{O}_L$ the curve admits a smooth Weierstrass model
+\[
+  \mathcal{E} : y_{\mathrm{T}}^2 + a_1 x_{\mathrm{T}} y_{\mathrm{T}} + a_3 y_{\mathrm{T}}
+  = x_{\mathrm{T}}^3 + a_2 x_{\mathrm{T}}^2 + a_4 x_{\mathrm{T}} + a_6
+  \qquad (a_i \in \mathcal{O}_L,\; \Delta_{\min} \in \mathcal{O}_L^\times).
+\]
+Completing the square and cube via $Y = 2y_{\mathrm{T}} + a_1 x_{\mathrm{T}} + a_3$ and $X = x_{\mathrm{T}} + b_2/12$ ($b_2 = a_1^2 + 4a_2 \in \mathcal{O}_L$) yields $Y^2 = 4X^3 - \frac{c_4}{12}X - \frac{c_6}{216}$ with $c_4, c_6 \in \mathcal{O}_L$. Uniformizing $\mathcal{E}(\C) \cong \C / \lambda(\Z + \Z\tau_{\mathfrak{a}})$ gives $c_4 = (2\pi/\lambda)^4 E_4(\tau_{\mathfrak{a}})$, $c_6 = (2\pi/\lambda)^6 E_6(\tau_{\mathfrak{a}})$, and $\Delta_{\min} = (2\pi/\lambda)^{12}\Delta(\tau_{\mathfrak{a}})$. Setting $e_2^* := (2\pi/\lambda)^2 E_2^*(\tau_{\mathfrak{a}})$, equation~\eqref{eq:u-mod} reads
+\[
+  2D(1728 - j_k)\bigl(1 - s_2(j_k)\bigr)
+  = \frac{c_6\bigl(c_4(2D e_2^*) - 2D c_6\bigr)}{\Delta_{\min}}.
+\]
+
+For any $\alpha \in \OK \setminus \Z$, the period computation in the proof of Proposition~\ref{prop:hdr-cycle} gives $c_\alpha = -\frac{\alpha - \bar{\alpha}}{12}e_2^*$, whereas Liouville's identity for $\wp(\alpha z)$ gives $c_\alpha = -\alpha^{-1}\sum_{P \in \ker[\alpha]\setminus\{O\}} X(P)$, whence
+\[
+  e_2^* = \frac{1}{\alpha(\alpha - \bar{\alpha})} \sum_{P \in \ker[\alpha]\setminus\{O\}} \bigl(12\,x_{\mathrm{T}}(P) + b_2\bigr).
+\]
+We now choose $\alpha \in \OK \setminus \Z$ with $p \nmid N_{K/\Q}(\alpha)$:
+\begin{itemize}
+  \item If $p \ge 3$, the quadratic polynomial $N_{K/\Q}(m + \tau) = m^2 + m + \frac{D+1}{4}$ has at most two roots modulo $p$, so there exists $m \in \Z$ with $p \nmid N_{K/\Q}(m + \tau)$; we set $\alpha = m + \tau$, which has $\alpha - \bar{\alpha} = \sqrt{-D}$.
+  \item If $p = 2$, we set $\alpha = \sqrt{-D} = 2\tau - 1$, whose norm $N_{K/\Q}(\alpha) = D$ is odd, with $\alpha - \bar{\alpha} = 2\sqrt{-D}$.
+\end{itemize}
+In both cases $\alpha \in \mathcal{O}_L^\times$, and since $p \nmid |\ker[\alpha]|$, reduction modulo $\mathfrak{p}$ is injective on $\ker[\alpha]$; hence no $P \in \ker[\alpha]\setminus\{O\}$ reduces to $\widetilde{O}$, forcing $x_{\mathrm{T}}(P) \in \mathcal{O}_{\bar{L}}$. Therefore $2\sqrt{-D}\,e_2^* \in \mathcal{O}_L$, whence $2D\,e_2^* = -\sqrt{-D}(2\sqrt{-D}\,e_2^*) \in \mathcal{O}_L$ and $2D(1728 - j_k)(1 - s_2(j_k)) \in \mathcal{O}_L \cap H_K = \mathcal{O}_{H_K,\mathfrak{p}}$. Since this holds at every finite place $\mathfrak{p}$, we conclude $u_k \in 3\mathcal{O}_{H_K}$. Finally, each quotient $H_{-D}^{\gamma_2}(X)/(X - r_k)$ lies in $\mathcal{O}_{H_K}[X]$ and $U_{-D}(X)$ is $\operatorname{Gal}(H_K/\Q)$-invariant by Shimura reciprocity, so $U_{-D}(X) \in 3\mathcal{O}_{H_K}[X] \cap \Q[X] = 3\Z[X]$.
+\end{proof}
+
+% =============================================================================
+\section{Hybrid GPU/CPU CRT Algorithm}\label{sec:crt}
+% =============================================================================
+
+To construct $H_{-D}^{\gamma_2}(X)$ and $U_{-D}(X)$ without $\pi$, we compute their reductions modulo primes $p$ satisfying $4p = t^2 + Dv^2$ ($v = 1$ if $D \equiv 3 \pmod 8$, $v = 2$ if $D \equiv 7 \pmod 8$) and $p \equiv 2 \pmod 3$, so that the cube root $\gamma_2 \equiv j^{(2p-1)/3} \pmod p$ is unique in $\F_p$.
+
+\paragraph{Rational $\ell$-torsion V\'elu walks and multi-generator cyclic pool.}
+When $\ell \mid (p + 1 \pm t)$ and $\ell \nmid (p - 1)$ for an odd split prime $\ell$, the rational torsion subgroup $E(\F_p)[\ell]$ (or its twist $E'(\F_p)[\ell]$) is cyclic of order $\ell$ and coincides with $\ker\varphi_{\mathfrak{l}}$. Finding a generator via cofactor multiplication by $N/\ell$ and applying V\'elu's formulas directly requires only $O(\ell)$ field operations per step, avoiding division polynomials $\psi_\ell$ (degree $(\ell^2 - 1)/2$) and modular polynomials $\Phi_\ell$ entirely.
+
+Enforcing $\ell \mid (p + 1 - t)$ for a single generator $\ell$ discards $(\ell - 2)/\ell$ of all candidates $t$, causing $p = (t^2 + D)/4$ to grow quadratically and degrading initial curve search ($O(p/h)$) catastrophically. Because $H_{-D}^{\gamma_2} \bmod p$ and $U_{-D} \bmod p$ are independent of the chosen generator and invariant under quadratic twists (Remark~\ref{rem:twist}), when $\Cl(\OK)$ is cyclic we precompute a pool of the $25$ smallest split primes $\ell$ generating $\Cl(\OK)$ and accept any prime $p$ for which at least one $\ell$ divides $p + 1 - t$ or $p + 1 + t$. For $D = 1\,062\,350\,083$, this keeps $p_{\max} \approx 5.08 \times 10^9$ over $6064$ CRT primes rather than $p_{\max} > 10^{12}$.
+
+\paragraph{Discriminant-filtered CUDA search and OpenMP polynomial assembly.}
+To locate one ordinary curve $E_0/\F_p$ of trace $\pm t$ (and $\End(E_0) = \OK$), we scan the one-parameter family $y^2 = x^3 + ax - a$, which automatically carries the rational point $P = (1, 1)$ (eliminating square-root extraction). For both $v = 1$ (odd group order, irreducible cubic) and $v = 2$ (volcano crater, three rational $2$-torsion points), the discriminant $-a^2(4a + 27)$ must be a quadratic residue in $\F_p^*$; parameterizing $a = -(u^2 + 27)/4 \bmod p$ ($1 \le u \le (p-1)/2$) discards half of all curves a priori. Testing $[p+1]P = \pm[t]P$ simultaneously in Jacobian coordinates using $64$-bit Montgomery arithmetic runs on a CUDA GPU. Once $E_0$ is confirmed, the $h$-step V\'elu cycle, Proposition~\ref{prop:hdr-cycle}, and the $O(h^2)$ Montgomery construction of $H_p(X)$ and $U_p(X)$ execute in parallel across CPU cores via OpenMP, followed by binary-tree CRT merging in \texttt{GMP}.
+
+% =============================================================================
+\section{Explicit Analytic CRT Height Bounds}\label{sec:bounds}
+% =============================================================================
+
+For unconditional CRT certification, the product $M = \prod p$ must exceed $2\max\bigl(\|H_{-D}^{\gamma_2}\|_\infty, \|U_{-D}\|_\infty\bigr)$. We derive tight, explicit upper bounds directly from the list of $h$ reduced forms $[a_k, b_k, c_k]$.
+
+\begin{proposition}[Explicit height bounds]\label{prop:bounds}
+Let $[a_k, b_k, c_k]$ ($0 \le k < h$) be the primitive reduced forms of discriminant $-D$, and set $r_k := e^{-\pi\sqrt{D}/a_k} \le e^{-\pi\sqrt{3}} < 0.00434$ and $\alpha_k := \frac{6 a_k}{\pi\sqrt{D}}$. Define
+\begin{align*}
+  \varepsilon_2(r) &:= \frac{24r}{(1-r)^3}, &
+  \varepsilon_4(r) &:= \frac{240r(1 + 4r + r^2)}{(1-r)^5}, \\
+  \varepsilon_6(r) &:= \frac{504r(1 + 26r + 66r^2 + 26r^3 + r^4)}{(1-r)^7}, &
+  \delta(r) &:= \left(1 - \frac{r}{1 - r}\right)^{24}.
+\end{align*}
+Then for every $0 \le k < h$, the invariants $r_k^* = \gamma_2(\tau_k)$ and $u_k = 6D(1728 - j_k)(1 - s_2(j_k))$ satisfy $|r_k^*| \le R_k$ and $|u_k| \le U_k$, where
+\begin{align*}
+  R_k &:= \left(\frac{(1 + \varepsilon_4(r_k))^3}{\delta(r_k)\,r_k}\right)^{1/3}, \\
+  U_k &:= \frac{6D(1 + \varepsilon_6(r_k))}{\delta(r_k)\,r_k}
+          \Bigl((1 + \varepsilon_4(r_k))\alpha_k + \varepsilon_4(r_k) + \varepsilon_2(r_k) + \varepsilon_4(r_k)\varepsilon_2(r_k) + \varepsilon_6(r_k)\Bigr).
+\end{align*}
+Consequently, $\|H_{-D}^{\gamma_2}\|_\infty \le B_H := \|P\|_\infty$ and $\|U_{-D}\|_\infty \le B_U := \|Q\|_\infty$, where $P(X) = \prod_{k=0}^{h-1}(X + R_k)$ and $Q(X) = \sum_{k=0}^{h-1} U_k \frac{P(X)}{X + R_k}$.
+\end{proposition}
+
+\begin{proof}
+Since $|q_k| = r_k$, bounding $\sum_{m=1}^\infty \frac{m^s r_k^m}{1 - r_k^m} \le \frac{1}{1-r_k}\sum_{m=1}^\infty m^s r_k^m$ for $s \in \{1, 3, 5\}$ yields $|E_s(q_k) - 1| \le \varepsilon_s(r_k)$ ($s \in \{2, 4, 6\}$). By Weierstrass's product inequality, $|\Delta(q_k)| \ge r_k \prod_{m=1}^\infty (1 - r_k^m)^{24} \ge r_k \delta(r_k)$, giving $|j_k| = |E_4^3 / \Delta| \le R_k^3$. Similarly, writing $E_4 E_2^* - E_6 = (E_4 - 1) - (E_6 - 1) + E_4(E_2 - 1) - E_4 \alpha_k$ in~\eqref{eq:u-mod} gives $|u_k| \le U_k$. Expanding $H_{-D}^{\gamma_2}$ and $U_{-D}$ termwise and applying the triangle inequality yields $\|H_{-D}^{\gamma_2}\|_\infty \le \|P\|_\infty$ and $\|U_{-D}\|_\infty \le \|Q\|_\infty$.
+\end{proof}
+
+Evaluating $P$ and $Q$ by positive dynamic programming at $128$-bit precision (with a $1.001$ safety factor) for $D = 1\,062\,350\,083$ yields
+\[
+  \lceil\log_2(2 B_H)\rceil = 84\,326\text{ bits}, \qquad
+  \lceil\log_2(2 B_U)\rceil = 182\,828\text{ bits}
+\]
+(noting that $U_0$ dominates all $U_k$ with $k \ge 1$ by over $43\,600$ decimal orders of magnitude, while $\varepsilon_4(r_0) < 10^{-44\,460}$). Compared against the actual reconstructed heights $\max_i \lceil\log_2|2 H_i|\rceil = 83\,977$ bits and $\max_i \lceil\log_2|2 U_i|\rceil = 182\,479$ bits, Proposition~\ref{prop:bounds} is tight to within $0.42\%$ for $H_{-D}^{\gamma_2}$ and $0.19\%$ for $U_{-D}$.
+
+% =============================================================================
+\section{Fast Evaluation via Reciprocal Truncation}\label{sec:eval}
+% =============================================================================
+
+Discriminants with abnormally small class number $h(-D)$ remain inert at all small primes. For $D = 1\,062\,350\,083$, the smallest non-principal reduced form has $a_1 = 53$ (median $7937$, maximum $18\,593$, with $\sum a_k^{-1} = 1.70699035$). This creates a massive spectral gap between the principal root $r_0 = \gamma_2(\tau)$ and all other conjugates $r_1, \dots, r_{h-1}$:
+\[
+  \log_{10}|r_0| \approx 14\,823.36, \qquad
+  \max_{k \ge 1} \log_{10}|r_k| \le 279.69, \qquad
+  \log_{10}\left|\frac{r_0}{r_1}\right| \ge 14\,543.68.
+\]
+Setting $y = r_0^{-1}$ and reversing the polynomials to
+\[
+  \widetilde{H}(y) = \sum_{m=0}^{h} c_{h-m} y^m = 0, \qquad
+  \widetilde{U}(y) = \sum_{m=0}^{h-1} d_{h-1-m} y^m,
+\]
+the initial Vi\`ete approximation $y_0 = -1/c_{h-1}$ already agrees with $y$ to more than $14\,540$ decimal digits (empirically $14\,544.21$ exact decimal digits, consistent with $\sum_{k \ge 1}|r_k| \le 1977 \cdot 10^{279.69} < 10^{283}$). Newton--Raphson doubling on $\widetilde{H}(y) = 0$ then converges quadratically from $14\,540$ digits to $N$ digits in $\lceil \log_2(N / 14\,540)\rceil$ iterations, and $u = \widetilde{U}(y) / (-y\widetilde{H}'(y))$ yields $(\widetilde{A}, \widetilde{B})$ in~\eqref{eq:reciprocal-series} with a single square root.
+
+Crucially, because $|c_{h-m} y^m|$ decays by approximately $14\,543$ decimal digits per increment of $m$, evaluating $\widetilde{H}(y)$, $\widetilde{H}'(y)$, and $\widetilde{U}(y)$ to $N$ decimal digits requires only the leading
+\[
+  M(N) \approx \left\lceil \frac{N}{\log_{10}|r_0/r_1|} \right\rceil + 2
+\]
+coefficients out of $h + 1 = 1979$. Combining this rigorous bit-length truncation with adaptive shrinking precision---using reversed Horner for $M < 24$ and Paterson--Stockmeyer baby-step/giant-step evaluation ($s = \lfloor\sqrt{M}\rfloor$) for $M \ge 24$---and shrinking precision across the $n_{\max}$ terms of~\eqref{eq:reciprocal-series} reduces evaluation time by over two orders of magnitude.
+
+% =============================================================================
+\section{Experimental Results and Complexity Analysis}\label{sec:results}
+% =============================================================================
+
+All experiments were executed on a Linux 6.6 machine equipped with an Intel Xeon CPU at $2.20\text{ GHz}$ ($12$ logical cores) and an NVIDIA A100-SXM4-40GB GPU, using \texttt{GCC 13.3.0}, \texttt{NVCC 13.0}, \texttt{Python 3.13.18}, \texttt{gmpy2 2.3.2}, \texttt{GMP 6.3.0}, and \texttt{MPFR 4.2.2}.
+
+\subsection{CRT reconstruction and verification}
+
+We validated the non-circular CRT pipeline on five classical discriminants before reconstructing $D = 1\,062\,350\,083$ (Table~\ref{tab:validation}). For $D = 1\,062\,350\,083$, $\Cl(\OK)$ is cyclic of order $1978$, generated by the $25$ smallest split primes in $[53, 677]$. CRT reconstruction and unconditional certification accumulated $6064$ primes ($p_{\max} = 5\,076\,882\,653$, total modulus $\log_2 M \ge 183\,113$ bits: $6048$ primes in $185.00\text{ s}$ followed by $16$ additional verification primes in $0.52\text{ s}$) in $185.52\text{ s}$ total.
+
+\begin{table}[h]
+\centering
+\caption{Non-circular CRT reconstruction of $(H_{-D}, U_{-D})$ across discriminants.}
+\label{tab:validation}
+\begin{tabular}{rrrrrr}
+\toprule
+$D$ & $h(-D)$ & $\sum a_k^{-1}$ & CRT primes & CRT time (s) & Digits / term \\
+\midrule
+$11$ & $1$ & $1.0000$ & $8$ & $0.04$ & $1.29$ \\
+$15$ & $2$ & $1.5000$ & $8$ & $3.80$ & $2.05$ \\
+$163$ & $1$ & $1.0000$ & $8$ & $3.71$ & $14.18$ \\
+$427$ & $2$ & $1.1429$ & $16$ & $0.51$ & $24.96$ \\
+$1\,555$ & $4$ & $1.3176$ & $16$ & $0.44$ & $50.56$ \\
+$1\,062\,350\,083$ & $1978$ & $1.7070$ & $6064$ & $185.52$ & $44\,466.85$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The reconstructed polynomials for $D = 1\,062\,350\,083$ occupy $19.28\text{ MB}$ for $H_{-D}^{\gamma_2}$ ($154\,229\,099$ total bits, $\operatorname{content}(H) = 1$) and $43.63\text{ MB}$ for $U_{-D}$ ($349\,067\,610$ total bits). In full agreement with Theorem~\ref{thm:U-integral}, $U_{-D}(X)$ is not only integral and divisible by $3$, but satisfies $\operatorname{content}(U) = 1\,387\,820\,153\,228\,544 = 2^8 \cdot 3^6 \cdot 7 \cdot D$. By Proposition~\ref{prop:bounds}, both $H_{-D}^{\gamma_2}$ and $U_{-D}$ are unconditionally certified: the product of the $6064$ verified CRT primes satisfies $\log_2 M \ge 183\,113$ bits, exceeding the proved bounds $\log_2(2B_H) = 84\,326$ bits and $\log_2(2B_U) = 182\,828$ bits by margins of $+98\,787$ bits and $+285$ bits, respectively. For reproducibility, the SHA-256 digests of the newline-separated decimal coefficient lists are
+\begin{align*}
+  \mathrm{SHA\text{-}256}(H_{-D}^{\gamma_2}) &= \texttt{8261fa54c08f871d9a6be873699e58c7e6f14a5ce6fd0b5a86dcc403a737558e}, \\
+  \mathrm{SHA\text{-}256}(U_{-D}) &= \texttt{4056eb00c0ea29c10588f684e046b3a20d297ab988ffc4c70947f8db172aa28a}.
+\end{align*}
+
+\subsection{Benchmarks and complexity comparison}
+
+Table~\ref{tab:benchmarks} compares end-to-end non-circular evaluation of~\eqref{eq:reciprocal-series} via reciprocal truncation against two baselines on the same CPU: (i) uncached \texttt{MPFR} \texttt{const\_pi()} (Brent--Salamin AGM, measured in isolated subprocesses to eliminate MPFR's internal cache), and (ii) a \texttt{gmpy2} implementation of Chudnovsky's algorithm with integer binary splitting. All timings are medians across repeated runs.
+
+\begin{table}[h]
+\centering
+\caption{End-to-end non-circular evaluation timings for $D = 1\,062\,350\,083$ vs.\ uncached MPFR (AGM) and Chudnovsky binary splitting (\texttt{gmpy2}).}
+\label{tab:benchmarks}
+\small
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{rrrrrrrrrr}
+\toprule
+$n$ & Exact digits & $M_H$ & Newton & $\widetilde{A}, \widetilde{B}$ & Sum & Ours & MPFR & Chud. & $n_{\mathrm{Chud}}$ \\
+ & & & (ms) & (ms) & (ms) & (ms) & (ms) & (ms) & \\
+\midrule
+$1$  & $44\,462.50$     & $5$  & $6.73$   & $6.19$   & $0.81$   & $13.72$   & $12.72$  & $10.47$  & $3\,137$ \\
+$2$  & $88\,929.45$     & $8$  & $15.07$  & $17.07$  & $4.38$   & $36.51$   & $36.38$  & $24.93$  & $6\,273$ \\
+$6$  & $266\,797.06$    & $20$ & $101.49$ & $98.93$  & $37.61$  & $238.03$  & $187.15$ & $100.76$ & $18\,815$ \\
+$12$ & $533\,598.32$    & $38$ & $300.01$ & $295.60$ & $127.50$ & $723.12$  & $430.18$ & $229.06$ & $37\,628$ \\
+$23$ & $1\,022\,733.84$ & $71$ & $979.31$ & $920.65$ & $431.57$ & $2331.53$ & $968.60$ & $504.87$ & $72\,119$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Compared with naive full-degree Horner evaluation at $n = 6$ ($48.28\text{ s}$), reciprocal truncation reduces runtime to $238.03\text{ ms}$ ($203\times$ speedup). At $88\,929$ digits ($n = 2$), our Python-orchestrated evaluation virtually ties native C MPFR ($36.51\text{ ms}$ vs.\ $36.38\text{ ms}$) and stays within $1.46\times$ of Chudnovsky binary splitting. At $1\,022\,733$ digits ($n = 23$), it remains within $2.41\times$ of MPFR and $4.62\times$ of Chudnovsky, despite requiring only $23$ series terms instead of $72\,119$.
+
+\paragraph{Asymptotic barrier for $h(-D) > 1$.}
+Table~\ref{tab:benchmarks} also illustrates the fundamental asymptotic tradeoff. Because $J \notin \Q$ when $h(-D) > 1$, integer binary splitting cannot be applied directly to~\eqref{eq:reciprocal-series}: summing $K \approx N / p(D)$ terms with shrinking precision costs $O\bigl(\frac{N}{\sqrt{D}} M(N)\bigr)$ bit operations (or $O(N^{3/2}\log N)$ with rectangular splitting), while Newton extraction scales as $O\bigl(\sqrt{M(N)}\,M(N)\bigr)$ until truncation saturates at $M(N) = h(-D)$ (around $2.9 \times 10^7$ digits for $D = 1\,062\,350\,083$), after which it scales as $O(\sqrt{h}\,M(N))$. Consequently, as $N \to \infty$, Chudnovsky's $O(M(N)\log N)$ integer binary splitting remains asymptotically superior---an illustration of why class number $h(-163) = 1$ retains a unique computational status despite the existence of higher-class-number series with convergence rates exceeding $44\,000$ digits per term.
+
+% =============================================================================
+\section{Conclusion}
+% =============================================================================
+
+We have demonstrated that extreme-convergence Ramanujan--Borwein series of large class number can be constructed completely non-circularly and evaluated efficiently at the million-digit scale. Combining finite-field de Rham cohomology along rational $\ell$-torsion V\'elu cycles with the integral companion polynomial $U_{-D}(X) \in 3\Z[X]$ (Theorem~\ref{thm:U-integral}) and reciprocal truncation in $y = \gamma_2^{-1}$ turns a degree-$1978$ algebraic series ($+44\,466.85$ digits/term) into a practical computation taking $3\text{ min}$ of GPU precomputation and $2.33\text{ s}$ for $1\,022\,733$ exact digits of $\pi$. Natural directions for future work include implementing explicit CRT to bypass materializing $H_{-D}^{\gamma_2}$ and $U_{-D}$ in memory, extending the method to discriminants yielding $10^5$ digits per term, and investigating the exact arithmetic content of $U_{-D}(X)$ across general discriminants.
+
+\begin{thebibliography}{9}
+
+\bibitem{BBEL2008}
+J.~Belding, R.~Br\"oker, A.~Enge, and K.~Lauter,
+\emph{Computing Hilbert class polynomials},
+in \emph{Algorithmic Number Theory (ANTS-VIII)}, Lecture Notes in Comput.\ Sci.\ \textbf{5011}, Springer (2008), 282--295.
+
+\bibitem{Borwein1993}
+J.~M.~Borwein and P.~B.~Borwein,
+\emph{Class number three Ramanujan type series for $1/\pi$},
+J.\ Comput.\ Appl.\ Math.\ \textbf{46} (1993), 281--290.
+
+\bibitem{Chudnovsky1988}
+D.~V.~Chudnovsky and G.~V.~Chudnovsky,
+\emph{Approximations and complex multiplication according to Ramanujan},
+in \emph{Ramanujan Revisited}, Academic Press (1988), 375--472.
+
+\bibitem{Kimura2026}
+I.~Kimura,
+\emph{Classification of imaginary quadratic fields with class number up to $2000$},
+arXiv preprint (October 2026).
+
+\bibitem{Ramanujan1914}
+S.~Ramanujan,
+\emph{Modular equations and approximations to $\pi$},
+Quart.\ J.\ Math.\ \textbf{45} (1914), 350--372.
+
+\bibitem{Schertz2010}
+R.~Schertz,
+\emph{Complex Multiplication},
+New Mathematical Monographs \textbf{15}, Cambridge University Press (2010).
+
+\bibitem{Silverman2009}
+J.~H.~Silverman,
+\emph{The Arithmetic of Elliptic Curves},
+2nd ed., Graduate Texts in Mathematics \textbf{106}, Springer (2009).
+
+\bibitem{Sutherland2011}
+A.~V.~Sutherland,
+\emph{Computing Hilbert class polynomials with the Chinese Remainder Theorem},
+Math.\ Comp.\ \textbf{80} (2011), 501--538.
+
+\bibitem{Velu1971}
+J.~V\'elu,
+\emph{Isog\'enies entre courbes elliptiques},
+C.\ R.\ Acad.\ Sci.\ Paris S\'er.\ A--B \textbf{273} (1971), A238--A241.
+
+\end{thebibliography}
+
+\end{document}
