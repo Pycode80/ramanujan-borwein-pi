@@ -1,4 +1,5 @@
 # Non-Circular Algebraic Construction of High-Convergence Ramanujan–Borwein Series for 1/π
+[![DOI](https://zenodo.org/badge/github/1517899089.svg)](https://doi.org/10.5281/zenodo.25787793)
 
 Code, unconditionally certified polynomials, and LaTeX preprint accompanying the paper:
 
@@ -44,3 +45,13 @@ pip install -r requirements.txt
 python src/verify_pi.py \
   --terms 23 \
   --release-base-url [https://github.com/](https://github.com/)Pycode80/ramanujan-borwein-pi/releases/download/v1.0.0
+
+
+@misc{Aknazzay2026,
+  author       = {Illi\`es Aknazzay},
+  title        = {Non-Circular Algebraic Construction and Fast Reciprocal Evaluation of High-Convergence Ramanujan--Borwein Series for $1/\pi$},
+  year         = {2026},
+  month        = dec,
+  doi          = {10.5281/zenodo.25787793},
+  howpublished = {\url{https://github.com/Pycode80/ramanujan-borwein-pi}}
+}
